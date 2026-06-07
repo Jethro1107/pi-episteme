@@ -1,0 +1,20 @@
+{
+  "name": "pi-episteme-source-manager",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Source import extension for Zotero and Obsidian",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^0.78.0",
+    "@earendil-works/pi-tui": "^0.78.0",
+    "fuse.js": "^7.0.0",
+    "zotero-api-client": "^0.48.0"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  }
+}

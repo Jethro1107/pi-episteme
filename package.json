@@ -1,0 +1,23 @@
+{
+  "name": "pi-episteme",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Knowledge work pi-package - source import and workspace management",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": [
+      "./extensions/source-manager/index.ts",
+      "./extensions/episteme-ui/index.ts"
+    ],
+    "skills": ["./skills"],
+    "prompts": ["./prompts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "dependencies": {
+    "zotero-api-client": "^0.48.0",
+    "fuse.js": "^7.0.0"
+  }
+}

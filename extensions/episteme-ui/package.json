@@ -1,0 +1,11 @@
+{
+  "name": "episteme-ui",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Premium terminal UI theme for pi - muted palette, timeline thoughts, compact tools",
+  "main": "index.ts",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}
