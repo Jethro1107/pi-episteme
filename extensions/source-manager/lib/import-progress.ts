@@ -2,8 +2,8 @@
 // Import Progress - Shows import status with animated progress bar
 // ============================================================================
 
-import type { Component, TUI } from "@earendil-works/pi-tui";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import type { Component, Focusable, TUI } from "@earendil-works/pi-tui";
+import { truncateToWidth, CURSOR_MARKER } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { ImportProgress, ItemResult } from './types.js';
 import { 
@@ -21,7 +21,16 @@ import {
 // ImportProgressComponent
 // -----------------------------------------------------------------------------
 
-export class ImportProgressComponent implements Component {
+export class ImportProgressComponent implements Component, Focusable {
+  focused = true; // Overlays need to report focused=true to receive input
+  
+  private closeOverlay?: () => void;
+  
+  setCloseOverlay(closeFn: () => void): void {
+    this.closeOverlay = closeFn;
+  }
+  
+  // Caching
   // Caching
   private cachedWidth?: number;
   private cachedLines?: string[];
@@ -33,6 +42,8 @@ export class ImportProgressComponent implements Component {
   private results: ItemResult[] = [];
   private interval: ReturnType<typeof setInterval> | null = null;
   private animationFrame = 0;
+  private isComplete = false;
+  private summary: { imported: number; skipped: number; failed: number } | null = null;
 
   // Constants
   private static readonly MIN_WIDTH = 60;
@@ -59,6 +70,20 @@ export class ImportProgressComponent implements Component {
   reset(): void {
     this.progress = null;
     this.results = [];
+    this.isComplete = false;
+    this.summary = null;
+    this.version++;
+    this.tui.requestRender();
+  }
+
+  setComplete(summary: { imported: number; skipped: number; failed: number }): void {
+    this.isComplete = true;
+    this.summary = summary;
+    this.progress = {
+      current: this.progress?.total || 0,
+      total: this.progress?.total || 0,
+      status: 'Import complete',
+    };
     this.version++;
     this.tui.requestRender();
   }
@@ -80,9 +105,10 @@ export class ImportProgressComponent implements Component {
     }
   }
 
-  handleInput(_data: string): void {
-    // No interactive input for progress display
-    // Could add abort functionality here if needed
+  handleInput(data: string): void {
+    if (!this.focused) return;
+    // Handle Esc to dismiss when complete
+    // (import is already done, just need to close the overlay)
   }
 
   render(width: number): string[] {
@@ -117,9 +143,10 @@ export class ImportProgressComponent implements Component {
     const innerW = Math.max(0, width - 2);
 
     // Header
-    lines.push(header("Importing", width, this.theme));
+    const headerText = this.isComplete ? "Import Complete" : "Importing";
+    lines.push(header(headerText, width, this.theme));
 
-    if (!this.progress) {
+    if (!this.progress && !this.isComplete) {
       // Waiting state
       const activityDots = '.'.repeat(this.animationFrame + 1);
       const waitingText = `Loading${activityDots}`;
@@ -171,10 +198,25 @@ export class ImportProgressComponent implements Component {
 
     // Footer
     lines.push(separator(width, this.theme));
-    lines.push(keys([
-      { key: "Esc", label: "cancel" },
-    ], width, this.theme));
+    
+    if (this.isComplete && this.summary) {
+      lines.push(row(
+        `${this.summary.imported} imported, ${this.summary.skipped} skipped, ${this.summary.failed} failed`,
+        width, this.theme
+      ));
+    } else {
+      lines.push(keys([
+        { key: "Esc", label: "cancel" },
+      ], width, this.theme));
+    }
+    
     lines.push(footer("", width, this.theme));
+
+    // Emit cursor marker at end of last line when focused
+    if (this.focused && lines.length > 0) {
+      const lastLine = lines.pop()!;
+      lines.push(lastLine + CURSOR_MARKER);
+    }
 
     return lines;
   }

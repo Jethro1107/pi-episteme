@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { TUI, Component, KeybindingsManager } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { existsSync, readdirSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 
 import {
   // Providers
@@ -32,6 +32,8 @@ import {
   createSelectionSummary,
   ImportProgressComponent,
   createImportProgress,
+  createSourceListPicker,
+  loadImportedSources,
   
   // Types
   type SourceDoc,
@@ -52,18 +54,6 @@ const state: ExtensionState = {
   defaultDestination: 'sources',
   lastDestination: 'sources',
 };
-
-// ============================================================================
-// Cache Directory
-// ============================================================================
-
-function getCacheDir(): string {
-  const base = process.env.PI_CODING_AGENT_DIR
-    || process.env.HOME
-    || process.env.USERPROFILE
-    || '';
-  return join(base, 'cache', 'source-manager');
-}
 
 // ============================================================================
 // UI Context Type
@@ -114,8 +104,8 @@ async function showSelectionSummary(
   onBack: () => void
 ): Promise<void> {
   const ui = ctx.ui as { custom: UICustom };
-  await ui.custom<void>((tui: TUI, theme: Theme, _kb: KeybindingsManager, _done: () => void) => {
-    const component = createSelectionSummary(tui, theme, items, onConfirm, onBack);
+  await ui.custom<void>((tui: TUI, theme: Theme, _kb: KeybindingsManager, done: () => void) => {
+    const component = createSelectionSummary(tui, theme, items, onConfirm, onBack, done);
     return {
       render(width: number) { return component.render(width); },
       invalidate() { component.invalidate(); },
@@ -148,6 +138,7 @@ async function runImport(
   return ui.custom<{ imported: number; skipped: number; failed: number }>(
     (tui: TUI, theme: Theme, _kb: KeybindingsManager, done: (result: { imported: number; skipped: number; failed: number }) => void) => {
       const progressComponent = createImportProgress(tui, theme);
+      progressComponent.setCloseOverlay(done);
       
       // Start animation while waiting
       progressComponent.startAnimation();
@@ -164,7 +155,11 @@ async function runImport(
         },
       }).then((summary) => {
         progressComponent.stopAnimation();
-        done(summary);
+        progressComponent.setComplete(summary);
+        // Auto-close after a brief delay to show completion
+        setTimeout(() => {
+          done(summary);
+        }, 1500);
       }).catch((_error) => {
         progressComponent.stopAnimation();
         // Return failed summary
@@ -205,7 +200,7 @@ export default function (pi: ExtensionAPI) {
       const config = getZoteroConfigFromEnv();
       if (!config) {
         ctx.ui.notify(
-          'Zotero not configured.\n\nSet:\n  ZOTERO_API_KEY=your-key\n  ZOTERO_LIBRARY_ID=1234567',
+          'Zotero not configured.\n\nSet:\n  ZOTERO_LIBRARY_PATH=~/Zotero/bbt-library.json',
           'error'
         );
         return;
@@ -222,8 +217,7 @@ export default function (pi: ExtensionAPI) {
 
       try {
         // Create provider and fetch items
-        const cacheDir = getCacheDir();
-        const provider = new ZoteroProvider(config, cacheDir);
+        const provider = new ZoteroProvider(config);
         const items = await provider.fetchIndex();
 
         if (items.length === 0) {
@@ -364,31 +358,29 @@ export default function (pi: ExtensionAPI) {
     description: 'List imported sources',
     async handler(_args, ctx) {
       const destPath = join(ctx.cwd, state.defaultDestination);
+      const ui = ctx.ui as { custom: UICustom<any> };
       
-      if (!existsSync(destPath)) {
+      const sources = loadImportedSources(destPath);
+      
+      if (sources.length === 0) {
         ctx.ui.notify(`No sources imported yet. "${destPath}" doesn't exist.`, 'info');
         return;
       }
 
-      try {
-        const files = readdirSync(destPath).filter(f => f.endsWith('.md'));
-        
-        if (files.length === 0) {
-          ctx.ui.notify('No sources imported yet.', 'info');
-          return;
-        }
-
-        const lines = [
-          '',
-          `Sources (${files.length} in ${state.defaultDestination}/)`,
-          '',
-          ...files.map(f => `  • ${f.replace(/\.md$/, '')}`),
-        ];
-
-        ctx.ui.notify(lines.join('\n'), 'info');
-      } catch (error) {
-        ctx.ui.notify(`Failed: ${(error as Error).message}`, 'error');
-      }
+      // Show source list picker in view mode
+      await ui.custom<void>((tui: TUI, theme: Theme, _kb: KeybindingsManager, done: () => void) => {
+        const picker = createSourceListPicker(tui, theme, sources, 'view', (_selected) => {
+          done();
+        });
+        return picker;
+      }, {
+        overlay: true,
+        overlayOptions: {
+          anchor: "center",
+          minWidth: 50,
+          visible: (w: number) => w >= 50,
+        },
+      });
     },
   });
 
@@ -400,63 +392,46 @@ export default function (pi: ExtensionAPI) {
     description: 'Remove a source',
     async handler(_args, ctx) {
       const destPath = join(ctx.cwd, state.defaultDestination);
+      const ui = ctx.ui as { custom: UICustom<any> };
       
-      if (!existsSync(destPath)) {
+      const sources = loadImportedSources(destPath);
+      
+      if (sources.length === 0) {
         ctx.ui.notify('No sources to remove.', 'info');
         return;
       }
 
-      try {
-        const files = readdirSync(destPath).filter(f => f.endsWith('.md'));
-        
-        if (files.length === 0) {
-          ctx.ui.notify('No sources to remove.', 'info');
-          return;
-        }
+      // Show source list picker in select mode for removal
+      const selected = await ui.custom<any[]>((tui: TUI, theme: Theme, _kb: KeybindingsManager, done: (result: any[]) => void) => {
+        const picker = createSourceListPicker(tui, theme, sources, 'select', (selected) => {
+          done(selected || []);
+        });
+        return picker;
+      }, {
+        overlay: true,
+        overlayOptions: {
+          anchor: "center",
+          minWidth: 50,
+          visible: (w: number) => w >= 50,
+        },
+      });
 
-        const options = files.map(f => f.replace(/\.md$/, ''));
-        const selected = await ctx.ui.select('Select source to remove:', options);
-
-        if (!selected) return;
-
-        const filePath = join(destPath, `${selected}.md`);
-        unlinkSync(filePath);
-        
-        ctx.ui.notify(`Removed "${selected}"`, 'info');
-      } catch (error) {
-        ctx.ui.notify(`Failed: ${(error as Error).message}`, 'error');
-      }
-    },
-  });
-
-  // ---------------------------------------------------------------------------
-  // /source-refresh
-  // ---------------------------------------------------------------------------
-  
-  pi.registerCommand('source-refresh', {
-    description: 'Refresh Zotero cache',
-    async handler(_args, ctx) {
-      const config = getZoteroConfigFromEnv();
-      if (!config) {
-        ctx.ui.notify('Zotero not configured', 'error');
+      if (!selected || selected.length === 0) {
         return;
       }
 
-      ctx.ui.setStatus('source-manager', 'Refreshing Zotero cache...');
-
+      // Remove selected sources
       try {
-        const cacheDir = getCacheDir();
-        const provider = new ZoteroProvider(config, cacheDir);
-        await provider.refresh();
+        for (const source of selected) {
+          unlinkSync(source.path);
+        }
         
-        // Fetch to repopulate
-        await provider.fetchIndex();
-        
-        ctx.ui.notify('Cache refreshed', 'info');
+        ctx.ui.notify(
+          `Removed ${selected.length} source${selected.length !== 1 ? 's' : ''}`,
+          'info'
+        );
       } catch (error) {
-        ctx.ui.notify(`Refresh failed: ${(error as Error).message}`, 'error');
-      } finally {
-        ctx.ui.setStatus('source-manager', undefined);
+        ctx.ui.notify(`Failed: ${(error as Error).message}`, 'error');
       }
     },
   });
@@ -478,7 +453,7 @@ export default function (pi: ExtensionAPI) {
         
         ctx.ui.notify(
           `Source Manager Config:\n\n` +
-          `Zotero: ${zotero ? `✓ (${zotero.libraryType}/${zotero.libraryId})` : '✗ not configured'}\n` +
+          `Zotero: ${zotero ? `✓ ${zotero.libraryPath}` : '✗ not configured'}\n` +
           `Obsidian: ${obsidian ? `✓ ${obsidian}` : '✗ not configured'}\n` +
           `Default destination: ${state.defaultDestination}/`,
           'info'

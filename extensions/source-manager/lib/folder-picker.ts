@@ -5,7 +5,7 @@
 import { readdir, mkdir } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import type { Component, Focusable, TUI, KeybindingsManager } from "@earendil-works/pi-tui";
-import { matchesKey, Key, visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
+import { matchesKey, Key, visibleWidth, truncateToWidth, CURSOR_MARKER } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { 
   BOX, 
@@ -84,23 +84,24 @@ export class FolderPickerState {
   }
 
   async load(): Promise<void> {
-    this.folders = await getFolders(this.cwd);
+    // Add "." as first option for current directory
+    this.folders = [{
+      name: '.',
+      path: this.cwd,
+    }];
+    
+    // Add subfolders
+    const subfolders = await getFolders(this.cwd);
+    this.folders.push(...subfolders);
     
     // Add default folder if it doesn't exist
     const hasDefault = this.folders.some(f => f.name === this.defaultFolder);
     if (!hasDefault) {
-      this.folders.unshift({
+      this.folders.push({
         name: this.defaultFolder,
         path: join(this.cwd, this.defaultFolder),
       });
     }
-    
-    // Sort so default is first
-    this.folders.sort((a, b) => {
-      if (a.name === this.defaultFolder) return -1;
-      if (b.name === this.defaultFolder) return 1;
-      return a.name.localeCompare(b.name);
-    });
   }
 
   moveUp(): void {
@@ -155,7 +156,11 @@ export class FolderPickerState {
       path,
     };
     this.folders.push(newFolder);
-    this.folders.sort((a, b) => a.name.localeCompare(b.name));
+    // Sort, keeping "." at position 0
+    this.folders = [
+      this.folders[0], // Keep "." at top
+      ...this.folders.slice(1).sort((a, b) => a.name.localeCompare(b.name))
+    ];
     this.cursorIndex = this.folders.findIndex(f => f.path === path);
     this.exitCreateMode();
   }
@@ -168,7 +173,7 @@ export class FolderPickerState {
 type Done = (path: string | undefined) => void;
 
 export class FolderPickerComponent implements Component, Focusable {
-  focused = false;
+  focused = true; // Overlays need to report focused=true to receive input
   
   // Caching
   private cachedWidth?: number;
@@ -188,12 +193,14 @@ export class FolderPickerComponent implements Component, Focusable {
   ) {}
 
   handleInput(data: string): void {
-    if (matchesKey(data, Key.escape)) {
+    if (!this.focused) return;
+
+    if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
       this.done(undefined);
       return;
     }
 
-    if (matchesKey(data, Key.enter)) {
+    if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) {
       if (this.state.isCreateMode()) {
         const name = this.state.getNewFolderName();
         if (name) {
@@ -315,9 +322,16 @@ export class FolderPickerComponent implements Component, Focusable {
         const folder = folders[i];
         const isCursor = i === cursorIndex;
         const marker = isCursor ? this.theme.fg("accent", MARKERS.cursor + " ") : "  ";
-        const name = folder.name + '/';
-        const truncatedName = truncateToWidth(name, innerW - 4);
         
+        // Special display for current directory
+        let name: string;
+        if (folder.name === '.') {
+          name = '(current directory)';
+        } else {
+          name = folder.name + '/';
+        }
+        
+        const truncatedName = truncateToWidth(name, innerW - 4);
         const content = marker + truncatedName;
         const line = row(content, width, this.theme);
         
@@ -356,6 +370,12 @@ export class FolderPickerComponent implements Component, Focusable {
 
     // Footer
     lines.push(footer("", width, this.theme));
+
+    // Emit cursor marker at end of last line when focused
+    if (this.focused && lines.length > 0) {
+      const lastLine = lines.pop()!;
+      lines.push(lastLine + CURSOR_MARKER);
+    }
 
     return lines;
   }

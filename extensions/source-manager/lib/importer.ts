@@ -4,7 +4,6 @@
 
 import { mkdir, writeFile, readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type {
   SourceDoc,
   SourceProvider,
@@ -93,7 +92,7 @@ export async function importSources(
         authors: metadata.authors as string[] || undefined,
         date: metadata.date as number || undefined,
         tags: metadata.tags as string[] || [],
-        zoteroKey: metadata.zoteroKey as string || undefined,
+        zoteroKey: metadata.citationKey as string || undefined,
         sourceType: item.sourceType,
         importedAt: Date.now(),
         originalPath: metadata.originalPath as string || undefined,

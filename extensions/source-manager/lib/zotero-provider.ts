@@ -1,62 +1,58 @@
 // ============================================================================
-// Zotero Provider
+// Zotero Provider (Better BibTeX JSON)
+// ============================================================================
+// 
+// Uses the Better BibTeX JSON export file instead of Zotero API.
+// Set ZOTERO_LIBRARY_PATH to the path of your bbt-library.json file.
+//
+// Auto-export must be enabled in Better BibTeX preferences for real-time updates.
 // ============================================================================
 
-import ZoteroApiClient from 'zotero-api-client';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve, join } from 'node:path';
 import { spawn } from 'child_process';
-import { writeFile, mkdir, readFile, unlink } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
 import type {
   ZoteroConfig,
-  ZoteroItem,
   SourceDoc,
   SourceProvider,
   ImportContent,
+  BBTLibrary,
+  BBTItem,
 } from './types.js';
 import { formatAuthors, extractYear } from './types.js';
-import { CacheManager, createCacheManager } from './cache.js';
 
-const DEFAULT_LIMIT = 100;
-const RATE_LIMIT_WAIT_MS = 2000;
+// ============================================================================
+// Hardcoded Configuration
+// ============================================================================
 
+// Hardcoded path to Better BibTeX JSON library
 export function getZoteroConfigFromEnv(): ZoteroConfig | null {
-  const apiKey = process.env.ZOTERO_API_KEY;
-  const libraryId = process.env.ZOTERO_LIBRARY_ID;
-  
-  if (!apiKey || !libraryId) return null;
-  
   return {
-    apiKey,
-    libraryType: (process.env.ZOTERO_LIBRARY_TYPE as 'user' | 'group') || 'user',
-    libraryId,
+    libraryPath: '/Users/jethrolai/Zotero/bbt-library.json',
   };
 }
 
 export function validateZoteroConfig(config: Partial<ZoteroConfig>): config is ZoteroConfig {
-  if (!config.apiKey) throw new Error('Zotero API key is required');
-  if (!config.libraryId) throw new Error('Zotero library ID is required');
-  if (!config.libraryType || !['user', 'group'].includes(config.libraryType)) {
-    throw new Error('Zotero library type must be "user" or "group"');
+  if (!config.libraryPath) {
+    throw new Error('ZOTERO_LIBRARY_PATH is required');
   }
-  const parsedId = parseInt(config.libraryId, 10);
-  if (isNaN(parsedId)) {
-    throw new Error('Zotero library ID must be a number');
+  if (!existsSync(config.libraryPath)) {
+    throw new Error(`Library file not found: ${config.libraryPath}`);
   }
   return true;
 }
 
+// ============================================================================
+// ZoteroProvider
+// ============================================================================
+
 export class ZoteroProvider implements SourceProvider {
   name = 'Zotero';
   private config: ZoteroConfig;
-  private api: ReturnType<typeof ZoteroApiClient>;
-  private cache: CacheManager;
+  private library: BBTLibrary | null = null;
 
-  constructor(config: ZoteroConfig, cacheDir: string, ttlHours = 4) {
+  constructor(config: ZoteroConfig) {
     this.config = config;
-    this.cache = createCacheManager(cacheDir, ttlHours);
-    
-    const libraryId = parseInt(config.libraryId, 10);
-    this.api = ZoteroApiClient(config.apiKey).library(config.libraryType, libraryId);
   }
 
   isConfigured(): boolean {
@@ -70,236 +66,214 @@ export class ZoteroProvider implements SourceProvider {
 
   getConfigIssues(): string[] {
     const issues: string[] = [];
-    if (!this.config.apiKey) issues.push('ZOTERO_API_KEY not set');
-    if (!this.config.libraryId) issues.push('ZOTERO_LIBRARY_ID not set');
+    if (!this.config.libraryPath) {
+      issues.push('ZOTERO_LIBRARY_PATH not set');
+    } else if (!existsSync(this.config.libraryPath)) {
+      issues.push(`Library file not found: ${this.config.libraryPath}`);
+    }
     return issues;
   }
 
-  async fetchIndex(): Promise<SourceDoc[]> {
-    const isFresh = await this.cache.isCacheFresh(this.config.libraryId);
-    
-    if (isFresh) {
-      const cached = await this.cache.getItems(this.config.libraryId);
-      if (cached) return cached.map(this.normalizeItem);
-    }
-
-    return this.fetchFromApi();
-  }
-
-  private async fetchFromApi(): Promise<SourceDoc[]> {
-    let allItems: ZoteroItem[] = [];
-    let totalResults = 0;
-    let libraryVersion = 0;
+  /**
+   * Load and parse the Better BibTeX JSON library.
+   */
+  private loadLibrary(): BBTLibrary {
+    if (this.library) return this.library;
 
     try {
-      // Get total count
-      const countResponse = await this.api.items().top().get({ limit: 0 });
-      totalResults = (countResponse as any).getTotalResults() ?? 0;
-      libraryVersion = (countResponse as any).getVersion() ?? 0;
-
-      if (totalResults === 0) return [];
-
-      // Fetch in pages
-      let start = 0;
-      while (start < totalResults) {
-        const response = await this.api.items().top().get({
-          limit: DEFAULT_LIMIT,
-          start,
-          sort: 'dateModified',
-          direction: 'desc',
-        });
-
-        const items = (response as any).getData() as ZoteroItem[];
-        allItems = allItems.concat(items);
-        start += DEFAULT_LIMIT;
-      }
-
-      // Cache results
-      await this.cache.setItems(this.config.libraryId, allItems);
-      await this.cache.setCacheMeta(this.config.libraryId, {
-        cachedAt: Date.now(),
-        itemCount: allItems.length,
-        lastItemKey: allItems.length > 0 ? allItems[allItems.length - 1].key : '',
-        libraryVersion,
-        totalResults,
-      });
-
-      return allItems.map(this.normalizeItem);
+      const content = readFileSync(resolve(this.config.libraryPath), 'utf-8');
+      this.library = JSON.parse(content) as BBTLibrary;
+      return this.library;
     } catch (error) {
-      // Try cached on failure
-      const cached = await this.cache.getItems(this.config.libraryId);
-      if (cached && cached.length > 0) {
-        return cached.map(this.normalizeItem);
-      }
-      throw error;
+      throw new Error(`Failed to load library: ${(error as Error).message}`);
     }
   }
 
-  private normalizeItem(item: ZoteroItem): SourceDoc {
+  /**
+   * Fetch all paper items from the library.
+   * Only returns items that have a PDF attachment (required for import).
+   */
+  async fetchIndex(): Promise<SourceDoc[]> {
+    const library = this.loadLibrary();
+    const items = library.items ?? [];
+
+    return items
+      .filter((item) => {
+        // Exclude attachments and notes
+        if (item.itemType === 'attachment' || item.itemType === 'note') return false;
+        // Only include items with PDF
+        const hasPdf = item.attachments?.some(
+          (a) => a.path && a.path.toLowerCase().endsWith('.pdf')
+        );
+        return hasPdf;
+      })
+      .map((item) => this.normalizeItem(item, library));
+  }
+
+  /**
+   * Convert a BBT item to a SourceDoc with PDF path resolved.
+   */
+  private normalizeItem(item: BBTItem, library: BBTLibrary): SourceDoc {
+    // Find PDF attachment
+    const pdfPath = item.attachments?.find(
+      (a) => a.path && a.path.toLowerCase().endsWith('.pdf')
+    )?.path;
+
     return {
-      id: item.key,
-      title: item.data.title || 'Untitled',
-      authors: formatAuthors(item.data.creators || []),
-      year: extractYear(item.data.date) || extractYear(item.data.dateAdded) || null,
-      tags: (item.data.tags || []).map(t => t.tag),
-      preview: item.data.abstractNote,
+      id: item.citationKey ?? item.key ?? 'unknown',
+      title: item.title || 'Untitled',
+      authors: formatAuthors(item.creators || []),
+      year: extractYear(item.date) || extractYear(item.dateAdded) || null,
+      tags: (item.tags || []).map((t) => (typeof t === 'string' ? t : t.tag)),
+      preview: item.abstractNote,
       sourceType: 'zotero',
+      pdfPath,
+      uri: item.uri,
+      citationKey: item.citationKey,
     };
   }
 
+  /**
+   * Get the PDF path for an item by its citation key.
+   */
+  private getPdfPath(citationKey: string): string | undefined {
+    const library = this.loadLibrary();
+    const item = (library.items ?? []).find(
+      (i) => i.citationKey === citationKey && i.itemType !== 'attachment' && i.itemType !== 'note'
+    );
+    
+    return item?.attachments?.find(
+      (a) => a.path && a.path.toLowerCase().endsWith('.pdf')
+    )?.path;
+  }
+
+  /**
+   * Get full item data for metadata extraction.
+   */
+  private getItem(citationKey: string): BBTItem | undefined {
+    const library = this.loadLibrary();
+    return (library.items ?? []).find(
+      (i) => i.citationKey === citationKey && i.itemType !== 'attachment' && i.itemType !== 'note'
+    );
+  }
+
+  /**
+   * Get content by converting the PDF to text.
+   */
   async getContent(id: string): Promise<ImportContent> {
+    const pdfPath = this.getPdfPath(id);
+    
+    if (!pdfPath) {
+      return { success: false, error: 'No PDF attachment found' };
+    }
+
+    if (!existsSync(pdfPath)) {
+      return { success: false, error: `PDF file not found: ${pdfPath}` };
+    }
+
     try {
-      // Find PDF attachment
-      const attachments = await this.getAttachments(id);
-      const pdfAttachment = attachments.find(a => a.mimeType === 'application/pdf');
+      // Convert PDF to text using pdftotext
+      const result = await this.convertPdfToText(pdfPath);
       
-      if (!pdfAttachment) {
-        return { success: false, error: 'No PDF attachment found' };
+      if (!result.success || !result.text) {
+        return { success: false, error: result.error || 'Failed to extract text from PDF' };
       }
 
-      // Download PDF
-      const pdfPath = await this.downloadAttachment(pdfAttachment.key);
-      if (!pdfPath) {
-        return { success: false, error: 'PDF download failed' };
-      }
-
-      // Convert to markdown
-      const mdPath = join(dirname(pdfPath), `${id}.md`);
-      const converted = await this.convertPdfToMarkdown(pdfPath, mdPath);
-      
-      // Clean up PDF
-      await unlink(pdfPath).catch(() => {});
-
-      if (!converted.success) {
-        return { success: false, error: converted.error || 'Conversion failed' };
-      }
-
-      // Read converted content
-      const content = await readFile(mdPath, 'utf-8');
-      await unlink(mdPath).catch(() => {});
-
-      return { success: true, markdown: content };
+      return { success: true, markdown: result.text };
     } catch (error) {
       return { success: false, error: (error as Error).message };
     }
   }
 
-  private async getAttachments(itemKey: string) {
-    try {
-      const response = await this.api.items(itemKey).children().get();
-      const items = (response as any).getData() as any[];
-      
-      return items
-        .filter((item: any) => item.itemType === 'attachment')
-        .map((item: any) => ({
-          key: item.key,
-          title: item.title || 'Untitled',
-          itemType: item.itemType,
-          filename: item.filename,
-          mimeType: item.mimeType,
-          linkMode: item.linkMode,
-        }));
-    } catch {
-      return [];
-    }
-  }
-
-  private async downloadAttachment(attachmentKey: string): Promise<string | null> {
-    try {
-      const response = await this.api.items(attachmentKey).get();
-      const attachment = (response as any).getData() as any;
-      const links = (response as any).getLinks() as any;
-      
-      if (!attachment.filename) return null;
-      
-      const downloadUrl = links?.alternate?.href 
-        ? `${links.alternate.href}/file`
-        : undefined;
-      
-      if (!downloadUrl) return null;
-
-      const response2 = await fetch(downloadUrl, {
-        headers: {
-          'Zotero-API-Key': this.config.apiKey,
-          'Zotero-API-Version': '3',
-        },
-      });
-
-      if (!response2.ok) return null;
-
-      const buffer = await response2.arrayBuffer();
-      const tempDir = join(process.env.TEMP || '/tmp', 'source-manager');
-      await mkdir(tempDir, { recursive: true });
-      const ext = attachment.filename.split('.').pop() || 'pdf';
-      const tempPath = join(tempDir, `${attachmentKey}.${ext}`);
-      
-      await writeFile(tempPath, Buffer.from(buffer));
-      return tempPath;
-    } catch {
-      return null;
-    }
-  }
-
-  private async convertPdfToMarkdown(
-    pdfPath: string,
-    outputPath: string
-  ): Promise<{ success: boolean; error?: string }> {
+  /**
+   * Convert PDF to text using pdftotext (from poppler-utils).
+   * This is a reliable, widely-available tool for PDF text extraction.
+   */
+  private convertPdfToText(
+    pdfPath: string
+  ): Promise<{ success: boolean; text?: string; error?: string }> {
     return new Promise((resolve) => {
-      const markitdown = spawn(
-        'npx',
-        ['markitdown', pdfPath, '-o', outputPath],
-        { stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 }
-      );
+      // Use shell to properly handle paths with spaces
+      const escapedPdfPath = pdfPath.replace(/'/g, "'\\''");
+      const command = `pdftotext -layout '${escapedPdfPath}' -`; // Output to stdout
       
+      const pdftotext = spawn('sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] });
+      
+      let stdout = '';
       let stderr = '';
-      markitdown.stderr?.on('data', (data: Buffer) => {
+      
+      pdftotext.stdout?.on('data', (data: Buffer) => {
+        stdout += data.toString();
+      });
+      
+      pdftotext.stderr?.on('data', (data: Buffer) => {
         stderr += data.toString();
       });
       
-      markitdown.on('close', (code: number | null) => {
-        if (code === 0) {
-          resolve({ success: true });
+      pdftotext.on('close', (code: number | null) => {
+        if (code === 0 && stdout.length > 0) {
+          resolve({ success: true, text: stdout });
+        } else if (stdout.length === 0) {
+          resolve({ success: false, error: stderr || 'No text extracted from PDF' });
         } else {
-          resolve({ success: false, error: stderr || `markitdown exited with code ${code}` });
+          resolve({ success: false, error: stderr || `pdftotext exited with code ${code}` });
         }
       });
       
-      markitdown.on('error', (error: Error) => {
+      pdftotext.on('error', (error: Error) => {
         resolve({ success: false, error: error.message });
       });
       
       setTimeout(() => {
-        markitdown.kill();
-        resolve({ success: false, error: 'Conversion timed out' });
+        pdftotext.kill();
+        resolve({ success: false, error: 'Conversion timed out (120s)' });
       }, 120000);
     });
   }
 
+  /**
+   * Get metadata for an item.
+   */
   async getMetadata(id: string): Promise<Record<string, unknown>> {
-    const items = await this.cache.getItems(this.config.libraryId);
-    const item = items?.find(i => i.key === id);
+    const item = this.getItem(id);
     
     if (!item) {
-      return {
-        sourceType: 'zotero',
-        zoteroKey: id,
-      };
+      return { sourceType: 'zotero' };
     }
 
     return {
-      title: item.data.title,
-      authors: item.data.creators?.map(c => 
+      title: item.title,
+      authors: item.creators?.map((c) => 
         c.name || (c.lastName && c.firstName ? `${c.lastName}, ${c.firstName}` : c.lastName)
       ),
-      date: extractYear(item.data.date),
-      tags: item.data.tags?.map(t => t.tag),
+      date: extractYear(item.date),
+      tags: item.tags?.map((t) => (typeof t === 'string' ? t : t.tag)),
       sourceType: 'zotero',
-      zoteroKey: id,
-      url: item.data.url,
+      citationKey: item.citationKey,
+      url: item.url,
+      uri: item.uri,
+      doi: (item as any).DOI,
+      pmid: (item as any).PMID,
+      originalPath: this.getPdfPath(id),
     };
   }
 
-  async refresh(): Promise<void> {
-    await this.cache.clearCache(this.config.libraryId);
+  /**
+   * Get library statistics.
+   */
+  getStats(): { total: number; withPdf: number; withoutPdf: number } {
+    const library = this.loadLibrary();
+    const papers = (library.items ?? []).filter(
+      (i) => i.itemType !== 'attachment' && i.itemType !== 'note'
+    );
+    const withPdf = papers.filter(
+      (i) => i.attachments?.some((a) => a.path?.toLowerCase().endsWith('.pdf'))
+    ).length;
+
+    return {
+      total: papers.length,
+      withPdf,
+      withoutPdf: papers.length - withPdf,
+    };
   }
 }

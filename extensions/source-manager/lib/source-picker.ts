@@ -3,7 +3,7 @@
 // ============================================================================
 
 import type { Component, Focusable, TUI } from "@earendil-works/pi-tui";
-import { matchesKey, Key, visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
+import { matchesKey, Key, visibleWidth, truncateToWidth, CURSOR_MARKER } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { SourceDoc } from './types.js';
 import { 
@@ -24,12 +24,12 @@ import Fuse, { type IFuseOptions } from 'fuse.js';
 // SourcePickerState
 // -----------------------------------------------------------------------------
 
-export class SourcePickerState<T> {
+export class SourcePickerState<T extends { id: string }> {
   private items: T[];
   private filteredItems: T[];
   private fuse: Fuse<T>;
   private searchQuery: string = '';
-  private selectedIndices: Set<number> = new Set();
+  private selectedIds: Set<string> = new Set();
   private cursorIndex: number = 0;
   private keys: (keyof T)[];
   private maxVisible: number;
@@ -64,8 +64,10 @@ export class SourcePickerState<T> {
       this.filteredItems = results.map(r => r.item);
     }
 
-    this.cursorIndex = 0;
-    this.selectedIndices.clear();
+    // Keep cursor in bounds but DON'T clear selection
+    const maxIndex = Math.max(0, this.filteredItems.length - 1);
+    this.cursorIndex = Math.min(this.cursorIndex, maxIndex);
+    // selectedIds is preserved - selection stays across filter changes
   }
 
   getSearchQuery(): string {
@@ -82,32 +84,34 @@ export class SourcePickerState<T> {
   }
 
   toggleSelection(): void {
-    if (this.selectedIndices.has(this.cursorIndex)) {
-      this.selectedIndices.delete(this.cursorIndex);
+    const currentItem = this.filteredItems[this.cursorIndex];
+    if (!currentItem) return;
+
+    if (this.selectedIds.has(currentItem.id)) {
+      this.selectedIds.delete(currentItem.id);
     } else {
-      this.selectedIndices.add(this.cursorIndex);
+      this.selectedIds.add(currentItem.id);
     }
   }
 
   selectAll(): void {
     const displayCount = Math.min(this.filteredItems.length, this.maxVisible);
     for (let i = 0; i < displayCount; i++) {
-      this.selectedIndices.add(i);
+      const item = this.filteredItems[i];
+      if (item) this.selectedIds.add(item.id);
     }
   }
 
   clearSelection(): void {
-    this.selectedIndices.clear();
+    this.selectedIds.clear();
   }
 
   getSelectedItems(): T[] {
-    return Array.from(this.selectedIndices)
-      .map(i => this.filteredItems[i])
-      .filter(Boolean);
+    return this.filteredItems.filter(item => this.selectedIds.has(item.id));
   }
 
   getDisplayItems(): T[] {
-    return this.filteredItems.slice(0, this.maxVisible);
+    return this.filteredItems.slice(0, this.maxVisible).filter((item): item is T => item !== undefined);
   }
 
   getCursorIndex(): number {
@@ -115,7 +119,7 @@ export class SourcePickerState<T> {
   }
 
   getSelectionCount(): number {
-    return this.selectedIndices.size;
+    return this.selectedIds.size;
   }
 
   getTotalCount(): number {
@@ -123,13 +127,17 @@ export class SourcePickerState<T> {
   }
 
   hasSelection(): boolean {
-    return this.selectedIndices.size > 0;
+    return this.selectedIds.size > 0;
+  }
+
+  isItemSelected(item: T): boolean {
+    return this.selectedIds.has(item.id);
   }
 
   reset(): void {
     this.searchQuery = '';
     this.filteredItems = [...this.items];
-    this.selectedIndices.clear();
+    this.selectedIds.clear();
     this.cursorIndex = 0;
   }
 }
@@ -141,7 +149,7 @@ export class SourcePickerState<T> {
 type Done = (items: SourceDoc[] | undefined) => void;
 
 export class SourcePickerComponent implements Component, Focusable {
-  focused = false;
+  focused = true; // Overlays need to report focused=true to receive input
 
   // Caching
   private cachedWidth?: number;
@@ -161,12 +169,16 @@ export class SourcePickerComponent implements Component, Focusable {
   ) {}
 
   handleInput(data: string): void {
-    if (matchesKey(data, Key.escape)) {
+    if (!this.focused) return;
+
+    // Escape - cancel and close
+    if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
       this.done(undefined);
       return;
     }
 
-    if (matchesKey(data, Key.enter)) {
+    // Enter - confirm selection (if any items selected)
+    if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) {
       const selected = this.state.getSelectedItems();
       if (selected.length > 0) {
         this.done(selected);
@@ -174,6 +186,7 @@ export class SourcePickerComponent implements Component, Focusable {
       return;
     }
 
+    // Arrow up / Ctrl+P - move cursor up
     if (matchesKey(data, Key.up) || matchesKey(data, Key.ctrl("p"))) {
       this.state.moveUp();
       this.invalidate();
@@ -181,6 +194,7 @@ export class SourcePickerComponent implements Component, Focusable {
       return;
     }
 
+    // Arrow down / Ctrl+N - move cursor down
     if (matchesKey(data, Key.down) || matchesKey(data, Key.ctrl("n"))) {
       this.state.moveDown();
       this.invalidate();
@@ -188,13 +202,15 @@ export class SourcePickerComponent implements Component, Focusable {
       return;
     }
 
-    if (data === ' ' || data === 'space') {
+    // Ctrl+S - toggle selection (not Space, to avoid conflict with typing search queries)
+    if (matchesKey(data, Key.ctrl("s"))) {
       this.state.toggleSelection();
       this.invalidate();
       this.tui.requestRender();
       return;
     }
 
+    // Ctrl+A - select all
     if (matchesKey(data, Key.ctrl("a"))) {
       this.state.selectAll();
       this.invalidate();
@@ -202,15 +218,19 @@ export class SourcePickerComponent implements Component, Focusable {
       return;
     }
 
+    // Backspace - delete last character from search
     if (matchesKey(data, Key.backspace)) {
       const query = this.state.getSearchQuery();
-      this.state.search(query.slice(0, -1));
-      this.invalidate();
-      this.tui.requestRender();
+      if (query.length > 0) {
+        this.state.search(query.slice(0, -1));
+        this.invalidate();
+        this.tui.requestRender();
+      }
       return;
     }
 
-    // Text input for search
+    // Text input for search (printable characters)
+    // Don't add space to search query if it conflicts, but allow it
     if (data.length === 1 && data.charCodeAt(0) >= 32 && data.charCodeAt(0) <= 126) {
       this.state.search(this.state.getSearchQuery() + data);
       this.invalidate();
@@ -269,7 +289,7 @@ export class SourcePickerComponent implements Component, Focusable {
     for (let i = 0; i < displayItems.length; i++) {
       const item = displayItems[i];
       const isCursor = i === cursorIndex;
-      const isSelected = this.state.getSelectedItems().includes(item);
+      const isSelected = this.state.isItemSelected(item);
 
       const marker = isSelected 
         ? this.theme.fg("success", MARKERS.selected + " ") 
@@ -307,13 +327,19 @@ export class SourcePickerComponent implements Component, Focusable {
     // Key hints
     lines.push(keys([
       { key: "\u2191\u2193", label: "navigate" },
-      { key: "Space", label: "select" },
+      { key: "Ctrl+S", label: "select" },
       { key: "Enter", label: "confirm" },
       { key: "Esc", label: "cancel" },
     ], width, this.theme));
 
     // Footer
     lines.push(footer("", width, this.theme));
+
+    // Emit cursor marker at end of last line when focused
+    if (this.focused && lines.length > 0) {
+      const lastLine = lines.pop()!;
+      lines.push(lastLine + CURSOR_MARKER);
+    }
 
     return lines;
   }

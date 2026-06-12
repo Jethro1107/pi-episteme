@@ -16,6 +16,12 @@ export interface SourceDoc {
   tags: string[];
   preview?: string;
   sourceType: SourceType;
+  /** Local file path for the PDF (zotero only) */
+  pdfPath?: string;
+  /** Zotero URI for opening in app (zotero only) */
+  uri?: string;
+  /** Zotero citation key (zotero only) */
+  citationKey?: string;
 }
 
 export interface SourceListItem {
@@ -25,7 +31,7 @@ export interface SourceListItem {
   year: number | null;
   type: SourceType;
   selected: boolean;
-  zoteroKey?: string;
+  citationKey?: string;
 }
 
 // ----------------------------------------------------------------------------
@@ -50,62 +56,97 @@ export interface SourceProvider {
 }
 
 // ----------------------------------------------------------------------------
-// Zotero Types
+// Zotero Types (Better BibTeX JSON)
 // ----------------------------------------------------------------------------
 
 export interface ZoteroConfig {
-  apiKey: string;
-  libraryType: 'user' | 'group';
-  libraryId: string;
+  /** Path to Better BibTeX JSON export file */
+  libraryPath: string;
 }
 
-export interface ZoteroItem {
-  key: string;
-  version: number;
-  library: { type: string; id: number; name: string };
-  links: { self: { href: string }; alternate: { href: string } };
-  meta: { created: string; modified: string; accessed: string; approved: boolean };
-  data: {
-    key: string;
-    itemType: string;
-    title: string;
-    abstractNote?: string;
-    creators?: ZoteroCreator[];
-    date?: string;
-    dateAdded?: string;
-    dateModified?: string;
-    identifier?: string;
-    shortTitle?: string;
-    url?: string;
-    tags?: Array<{ tag: string }>;
-    parentItem?: string;
-    mimeType?: string;
-    filename?: string;
+export interface BBTLibrary {
+  config: BBTConfig;
+  version: {
+    zotero: string;
+    bbt: string;
+  };
+  collections: Record<string, BBTCollection>;
+  items: BBTItem[];
+}
+
+export interface BBTConfig {
+  id: string;
+  label: string;
+  preferences: {
+    baseAttachmentPath: string;
+    exportPath: string;
+    [key: string]: unknown;
+  };
+  options: {
+    exportDir: string;
+    exportPath: string;
+    [key: string]: unknown;
   };
 }
 
-export interface ZoteroCreator {
-  creatorType: string;
+export interface BBTCollection {
+  key: string;
+  parent: string;
+  name: string;
+  collections: string[];
+  items: number[];
+}
+
+export interface BBTItem {
+  key?: string;
+  version?: number;
+  itemType: string;
+  title?: string;
+  abstractNote?: string;
+  creators?: BBTCreator[];
+  date?: string;
+  dateAdded?: string;
+  dateModified?: string;
+  identifier?: string;
+  shortTitle?: string;
+  url?: string;
+  tags?: Array<{ tag: string; type?: number } | string>;
+  citationKey?: string;
+  uri?: string;
+  select?: string;
+  attachments?: BBTAttachment[];
+  notes?: BBTNote[];
+  itemKey?: string;
+  libraryID?: number;
+  itemID?: number;
+}
+
+export interface BBTCreator {
+  creatorType?: string;
   firstName?: string;
   lastName?: string;
   name?: string;
 }
 
-export interface ZoteroAttachment {
-  key: string;
-  title: string;
+export interface BBTAttachment {
   itemType: string;
-  filename?: string;
-  mimeType?: string;
-  linkMode: string;
+  title: string;
+  path?: string;
+  url?: string;
+  tags: Array<{ tag: string }>;
+  relations: Record<string, unknown>;
+  dateAdded: string;
+  dateModified: string;
+  uri: string;
+  select?: string;
 }
 
-export interface ZoteroCacheMeta {
-  cachedAt: number;
-  itemCount: number;
-  lastItemKey: string;
-  libraryVersion: number;
-  totalResults: number;
+export interface BBTNote {
+  itemType: string;
+  note: string;
+  dateAdded: string;
+  dateModified: string;
+  uri: string;
 }
 
 // ----------------------------------------------------------------------------
@@ -136,7 +177,7 @@ export interface ItemResult {
   error?: string;
   skipped?: boolean;
   reason?: string;
-  itemName?: string; // For display in progress UI
+  itemName?: string;
 }
 
 export interface ImportSummary {
@@ -153,28 +194,19 @@ export interface ImportOptions {
 }
 
 // ----------------------------------------------------------------------------
-// Cache Types
-// ----------------------------------------------------------------------------
-
-export interface CacheOptions {
-  ttlHours: number;
-  cacheDir: string;
-}
-
-// ----------------------------------------------------------------------------
 // Helper Functions
 // ----------------------------------------------------------------------------
 
-export function formatAuthors(creators: ZoteroCreator[]): string {
+export function formatAuthors(creators: BBTCreator[]): string {
   if (!creators || creators.length === 0) return '';
   
   const authorNames = creators
-    .filter(c => c.creatorType === 'author')
+    .filter(c => c.lastName || c.name)
     .map(c => {
       if (c.name) return c.name;
       if (c.lastName && c.firstName) return `${c.lastName}, ${c.firstName}`;
       if (c.lastName) return c.lastName;
-      return c.firstName || '';
+      return '';
     })
     .filter(Boolean);
 

@@ -3,7 +3,7 @@
 // ============================================================================
 
 import type { Component, Focusable, TUI } from "@earendil-works/pi-tui";
-import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
+import { matchesKey, Key, truncateToWidth, CURSOR_MARKER } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { SourceDoc } from './types.js';
 import { 
@@ -23,13 +23,16 @@ type OnConfirm = () => void;
 type OnBack = () => void;
 
 export class SelectionSummaryComponent implements Component, Focusable {
-  focused = false;
+  focused = true; // Overlays need to report focused=true to receive input
 
   // Caching
   private cachedWidth?: number;
   private cachedLines?: string[];
   private cachedVersion = -1;
   private version = 0;
+
+  // Close callback to properly close the overlay
+  private closeOverlay?: () => void;
 
   // Constants
   private static readonly MIN_WIDTH = 50;
@@ -39,16 +42,27 @@ export class SelectionSummaryComponent implements Component, Focusable {
     private theme: Theme,
     private items: SourceDoc[],
     private onConfirm: OnConfirm,
-    private onBack: OnBack
-  ) {}
+    private onBack: OnBack,
+    closeOverlay?: () => void
+  ) {
+    this.closeOverlay = closeOverlay;
+  }
 
   handleInput(data: string): void {
-    if (matchesKey(data, Key.escape)) {
+    if (!this.focused) return;
+
+    // Escape - go back to source picker
+    if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
+      // Close this overlay first, then call onBack
+      this.closeOverlay?.();
       this.onBack();
       return;
     }
 
-    if (matchesKey(data, Key.enter)) {
+    // Enter - confirm and proceed to import
+    if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) {
+      // Close this overlay first, then call onConfirm
+      this.closeOverlay?.();
       this.onConfirm();
       return;
     }
@@ -97,10 +111,9 @@ export class SelectionSummaryComponent implements Component, Focusable {
 
     for (let i = 0; i < visibleItems.length; i++) {
       const item = visibleItems[i];
-      const num = this.theme.fg("accent", `${i + 1}.`);
       const check = this.theme.fg("success", MARKERS.check + " ");
       
-      const titleWidth = width - 8; // Account for number and check
+      const titleWidth = width - 8; // Account for check and padding
       const truncatedTitle = truncateToWidth(item.title, titleWidth - 4);
       const yearStr = item.year ? ` (${item.year})` : '';
       const yearStyled = this.theme.fg("muted", yearStr);
@@ -121,12 +134,18 @@ export class SelectionSummaryComponent implements Component, Focusable {
 
     // Key hints
     lines.push(keys([
-      { key: "Enter", label: "continue" },
-      { key: "Esc", label: "go back" },
+      { key: "Enter", label: "import" },
+      { key: "Esc", label: "back" },
     ], width, this.theme));
 
     // Bottom border
     lines.push(footer("", width, this.theme));
+
+    // Emit cursor marker at end of last line when focused
+    if (this.focused && lines.length > 0) {
+      const lastLine = lines.pop()!;
+      lines.push(lastLine + CURSOR_MARKER);
+    }
 
     return lines;
   }
@@ -141,7 +160,8 @@ export function createSelectionSummary(
   theme: Theme,
   items: SourceDoc[],
   onConfirm: OnConfirm,
-  onBack: OnBack
+  onBack: OnBack,
+  closeOverlay?: () => void
 ): SelectionSummaryComponent {
-  return new SelectionSummaryComponent(tui, theme, items, onConfirm, onBack);
+  return new SelectionSummaryComponent(tui, theme, items, onConfirm, onBack, closeOverlay);
 }

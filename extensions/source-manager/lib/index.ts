@@ -9,9 +9,6 @@ export * from './types.js';
 export { slugify, ensureUniqueSlug } from './slug.js';
 export { buildFrontmatter } from './frontmatter.js';
 
-// Cache
-export { CacheManager, createCacheManager } from './cache.js';
-
 // Fuzzy search
 export { FuzzyList, createFuzzyList } from './fuzzy-list.js';
 
@@ -40,6 +37,15 @@ export {
   SourcePickerComponent,
   createSourcePicker 
 } from './source-picker.js';
+
+// Source list picker (for viewing/removing imported sources)
+export { 
+  SourceListPickerState,
+  SourceListPickerComponent,
+  createSourceListPicker,
+  loadImportedSources,
+  type ImportedSource 
+} from './source-list-picker.js';
 
 // Selection summary
 export { 

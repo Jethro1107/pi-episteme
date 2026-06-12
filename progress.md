@@ -1,96 +1,72 @@
 # Progress
 
 ## Status
-In Progress - Pattern Analysis Complete
+In Progress
 
-## Tasks
-- [x] Confirm TUI rendering bug in source-manager extension
-- [x] Compare working TUI pattern vs broken pattern
-- [x] Verify fix plan correctness
+## Current Focus
+**episteme-ui extension** - Knowledge-work-optimized UI customization
 
 ---
 
-## Bug Confirmation
+## Completed Tasks
 
-### VERDICT: CONFIRMED
+### source-manager Extension
+- [x] Research message rendering in pi-coding-agent (2026-06-08)
+- [x] Research tool rendering system in pi-coding-agent (2026-06-08)
+- [x] Full extension implementation
 
-**The TUI rendering bug is confirmed.** The source-manager extension uses the incorrect `setCustomContent()` + `awaitKey()` pattern instead of `ctx.ui.custom()`.
+### episteme-ui Extension
+- [x] Create initial extension structure (2026-06-09)
+  - Working indicator animation (○ → ◉ → ● → ◉ → ○)
+  - Uses `ctx.ui.setWorkingIndicator()` API correctly
 
----
-
-## Pattern Comparison Results
-
-### Working Pattern (preset.ts, tools.ts)
-```typescript
-await ctx.ui.custom<ReturnType>((tui, theme, _kb, done) => {
-  return {
-    render(width: number): string[] { ... },
-    invalidate(): void { ... },
-    handleInput(data: string): void {
-      // Update state
-      if (shouldClose) done(result);      // Resolve promise
-      else tui.requestRender();          // Trigger re-render
-    },
-  };
-});
-```
-
-**Key characteristics:**
-- `ctx.ui.custom()` returns Promise
-- Input handled via `handleInput()` callback
-- State kept in closure
-- Automatic cleanup on `done()`
-
-### Broken Pattern (source-manager/index.ts)
-```typescript
-const render = () => ctx.ui.setCustomContent(...);
-render();
-while (!done) {
-  const key = await ctx.ui.awaitKey();  // Manual polling
-  picker.onKey(key);
-  render();
-}
-```
-
-**Key problems:**
-- Bypasses TUI lifecycle
-- `awaitKey()` doesn't integrate with TUI framework
-- Handler memory leak with `onCustomInput()`
-- Agent continues instead of staying in picker
+- [x] Research UI customization options (2026-06-08)
+  - Tool rendering system (`registerTool` with `renderCall`/`renderResult`)
+  - Message timeline styling (git-log style)
+  - Thinking/reasoning display
+  - Tool execution timing
+  - Input bar metadata pills
+  - Message renderer API
 
 ---
 
-## Fix Plan Verification: CORRECT ✓
+## Files Changed
 
-The `TUI-PATTERN-PIVOT.md` fix plan correctly identifies:
-1. Root cause: `setCustomContent()` + `awaitKey()` bypasses lifecycle
-2. Solution: `ctx.ui.custom()` with component object
-3. Component contract matches working examples
+### Created
+- `docs/EPISTEME-UI.md` - Running documentation for UI extension
+- Updated `AGENTS.md` - Reflects both extensions and their status
 
-**Required changes:**
-| Location | Change |
-|----------|--------|
-| Source picker (line 371-419) | Replace `awaitKey()` loop with `ctx.ui.custom()` |
-| Folder picker (line 273-291) | Replace `onCustomInput()` + resolve with `ctx.ui.custom()` |
-| Progress display (line 417, 516) | Use `ctx.ui.setWidget()` instead of `setCustomContent()` |
-
----
-
-## Files Changed (for fix)
-- `extensions/source-manager/index.ts` - Replace awaitKey loops with ctx.ui.custom()
-- `extensions/source-manager/lib/folder-picker.ts` - Add component factory (optional)
-
----
-
-## Next Steps
-1. Implement fix in `index.ts` following the working pattern
-2. Test `/source add-zotero` command
-3. Verify picker renders as TUI (not as message)
-4. Test navigation, selection, and escape
+### Modified
+- `AGENTS.md` - Added episteme-ui section
+- `progress.md` - This file
 
 ---
 
 ## Notes
-- Full analysis in `context.md`
-- TUI-PATTERN-PIVOT.md provides comprehensive fix plan
-- Working examples at: `@earendil-works/pi-coding-agent/examples/extensions/preset.ts`
+
+### Key Findings for episteme-ui
+
+1. **Working Indicator API**:
+   ```typescript
+   ctx.ui.setWorkingIndicator({ frames: ["○", "◉", "●"], intervalMs: 150 });
+   ```
+
+2. **Tool Rendering**:
+   - Override built-in tools by registering with same `name`
+   - Delegate execution to original tool
+   - Custom `renderCall` and `renderResult` for display
+
+3. **Message Rendering**:
+   - `pi.registerMessageRenderer(customType, renderer)` for custom message types
+   - No API for modifying standard (user/assistant/tool) message rendering
+
+4. **Available UI APIs**:
+   - `setStatus`, `setWorkingIndicator`, `setWorkingMessage`
+   - `setWidget`, `setFooter`, `setEditorComponent`
+   - `setTitle`, `custom`, `notify`
+
+---
+
+## Next Steps
+
+User-guided design - feature by feature. Ready for direction.

@@ -3,7 +3,6 @@
 // ============================================================================
 
 import { visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
-import { rawKeyHint } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
 // -----------------------------------------------------------------------------
@@ -140,12 +139,19 @@ export function empty(width: number, theme: Theme): string {
 // Key Hints
 // -----------------------------------------------------------------------------
 
+/**
+ * Simple key hint renderer that doesn't require theme initialization.
+ */
+function keyHint(key: string, label: string, theme: Theme): string {
+  return theme.fg("accent", key) + " " + theme.fg("muted", label);
+}
+
 export function keys(
   hints: Array<{ key: string; label: string }>,
   width: number,
   theme: Theme
 ): string {
-  const parts = hints.map(h => rawKeyHint(h.key, h.label));
+  const parts = hints.map(h => keyHint(h.key, h.label, theme));
   return row(parts.join(" • "), width, theme);
 }
 

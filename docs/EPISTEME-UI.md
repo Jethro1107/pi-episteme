@@ -1,117 +1,132 @@
-# Episteme-UI
+# Episteme-UI Extension
 
-Premium terminal UI theme for pi - transforms the vanilla experience into a low-noise, native-IDE-like interface.
+> **Status**: In Development  
+> **Last Updated**: 2026-06-09
+
+Customizes the pi coding agent interface with knowledge-work-optimized UI enhancements.
+
+---
 
 ## Features
 
-### Phase 1: Foundation & Global Tokens
-- **Deep charcoal palette**: `#101010` base, `#161616` for user messages
-- **Accent colors**: Teal (`#5F9EA0`), Mauve (`#B08CBA`), Ochre (`#D4A373`)
-- **Muted foregrounds**: `#666666` for dim, `#4A4A4A` for faint
-- **Auto-installs theme file** at `~/.pi/agent/themes/episteme.json`
+### 1. Working Indicator ✅ Implemented
 
-### Phase 2: Working Indicator
-- **Pulsing ring animation**: `○ → ◉ → ● → ◉ → ○` (750ms cycle, 150ms per frame)
-- **Thematic text pool**: "Leaving smoke trails...", "Charting the void...", etc.
-- **Random selection** on each tool execution start
+**Blinking circle animation** for the working indicator:
 
-### Phase 3: Thought Block Evolution (Timeline)
-- **Git log-style rendering**: Connected nodes using Unicode box-drawing
-- **Node state machine**:
-  - Start of thought: `○` (hollow circle)
-  - Continuation: `│` (vertical pipe)
-  - Conclusion: `└─` (corner joint)
-- **Italic styling** with dim color
+```typescript
+// Animation frames (5 states, 150ms each = 750ms total cycle)
+const FRAMES = ["○", "◉", "●", "◉", "○"];
+const INTERVAL_MS = 150;
+```
 
-### Phase 4: Message Rendering (Role Separation)
-- **User messages**: `▎` left border (teal) + `#161616` background tint
-- **Assistant messages**: Clean, transparent, left-aligned
-- **System messages**: Faint italic styling
+**Behavior:**
+- Activates on `agent_start` → shows blinking animation
+- Deactivates on `agent_end` → clears indicator
+- Cleans up on `session_shutdown`
 
-### Phase 5.1: Custom Input Bar
-- **Prompt symbol**: `❯` (white when idle, dimmed when thinking)
-- **Right-aligned pills**:
-  - `Model: [name]`
-  - `Thinking: [LOW/MED/HIGH]`
-  - `Context: [27k/1M]`
-- **Dynamic updates** via footer data
+---
 
-### Phase 5.2: Footer (Grounding Status Bar)
-- **Left-aligned**: CWD (truncated to 30% of screen)
-- **Right-aligned**: Git branch + status (`M:2 U:0 A:1`)
-- **Background polling** every 3 seconds
+### 2. Compact Tool Rendering ✅ Implemented
 
-### Phase 6: Tool Microcards
-- **Compact single-line** tool display
-- **Color-coded by type**:
-  - Sage (`#8F9E7B`): Read/Search/LS
-  - Mauve (`#B08CBA`): Write/Edit
-  - Ochre (`#D4A373`): Bash/Execute
-- **Truncated paths** (40 char max)
-- **Meta info**: lines, time
+**Single-line format** for tool calls and results:
 
-## Architecture
+```
+│ R src/components/Header.tsx (305 lines)
+│ E src/components/Header.tsx +12/-4
+│ W src/utils/helpers.ts (50 lines)
+│ $ npm install (0 lines) done
+```
+
+**Layout:** `[Border] [Icon] [Target] [Meta]` - all on one line
+
+**Features:**
+- Tool name with colored background badge
+- Path truncation at 40 characters
+- Metadata (lines, diff stats, exit code) in muted color
+- No background on content/metadata (transparent)
+
+**Supported tools:** `read`, `edit`, `write`, `bash`, `grep`, `find`, `ls`
+
+---
+
+### 3. User Message Left Border ❌ Requires Upstream
+
+**Desired:** `▎` vertical stroke character in muted accent color prepended to every line
+
+**Status:** Cannot be implemented via current extension API.
+
+**Reason:** `pi.registerMessageRenderer()` only handles `role: "custom"` messages, not `role: "user"` messages. Built-in `UserMessageComponent` is hardcoded.
+
+**Workaround:** Would require a feature request to pi-coding-agent to add `pi.registerMessageRenderer("user", renderer)` API.
+
+---
+
+### 4. Assistant Message Git-Log Style ❌ Requires Upstream
+
+**Desired:**
+```
+○  Thought: The user wants to see my flow visuals...
+│  Let me read the checklist and parse the requirements.
+└─ [Action: Read file]
+```
+
+**Status:** Cannot be implemented via current extension API.
+
+**Reason:** Built-in `AssistantMessageComponent` is hardcoded. No API to customize thinking block rendering.
+
+**Workaround:** Would require a feature request to pi-coding-agent.
+
+---
+
+## API Research Summary
+
+### Available UI APIs (Confirmed)
+
+| API | Purpose | Notes |
+|-----|---------|-------|
+| `ctx.ui.setStatus(key, text)` | Footer status | Key-scoped, multiple extensions coexist |
+| `ctx.ui.setWorkingIndicator()` | Streaming animation | `frames[]` + `intervalMs` |
+| `ctx.ui.setWorkingMessage()` | Loading message | String message during streaming |
+| `ctx.ui.setWidget()` | Above/below editor | `string[]` or `ComponentFactory` |
+| `ctx.ui.setFooter()` | Full footer replacement | Factory with `render(width)` |
+| `ctx.ui.setEditorComponent()` | Custom editor | Extend `CustomEditor` class |
+| `ctx.ui.setTitle()` | Terminal title | String |
+| `ctx.ui.custom()` | Custom overlay | Full `Component` interface |
+| `ctx.ui.notify()` | Toast notifications | `info`, `warning`, `error` |
+| `pi.registerMessageRenderer()` | Custom message types | Requires `customType` string |
+| `pi.registerTool()` | Tool registration | Supports `renderCall`/`renderResult` |
+
+### Extension Events (Confirmed)
+
+| Event | When Fired |
+|-------|------------|
+| `session_start` | Session begins (including resume) |
+| `session_shutdown` | Session ends |
+| `agent_start` | Agent begins thinking |
+| `agent_end` | Agent finishes thinking |
+| `tool_execution_start` | Tool execution begins |
+| `tool_execution_end` | Tool execution completes |
+| `turn_start` | New turn begins |
+| `turn_end` | Turn completes |
+
+---
+
+## File Structure
 
 ```
 extensions/episteme-ui/
-├── index.ts              # Entry point, registers hooks
-├── theme/
-│   └── tokens.ts         # Color tokens + ANSI helpers
-├── components/
-│   ├── working-indicator.ts   # Pulsing ring animation
-│   ├── thought-timeline.ts    # Git log style thoughts
-│   ├── message-renderer.ts     # User/assistant separation
-│   ├── input-bar.ts           # Custom editor bar
-│   ├── footer.ts              # Status bar with git
-│   └── tool-microcard.ts      # Compact tool display
-└── utils/
-    ├── git.ts            # Git branch/status polling
-    └── text.ts           # Truncation helpers
+├── index.ts           # Entry point
+└── lib/
+    ├── working-indicator.ts   # Working indicator module
+    └── tool-renderers.ts     # Compact tool rendering
 ```
 
-## API Hooks Used
+---
 
-| Hook | Purpose |
-|------|---------|
-| `pi.registerWorkingIndicator()` | Custom animation + text |
-| `pi.registerMessageRenderer()` | Thought blocks, role styling |
-| `pi.registerToolRenderer()` | Compact microcard display |
-| `pi.setEditorComponent()` | Custom input bar |
-| `pi.setFooter()` | Status bar with git info |
-| `pi.onFooterDataUpdate()` | Context/model updates |
+## Reference
 
-## Configuration
-
-No manual configuration needed. The extension:
-1. Creates `~/.pi/agent/themes/episteme.json` on first load
-2. Inherits terminal font settings (Nerd Fonts recommended)
-3. Polls git info every 3 seconds
-
-### Font Recommendation
-
-For best rendering, use a Nerd Font in your terminal emulator:
-- JetBrains Mono Nerd Font
-- Maple Mono
-- Fira Code
-
-This ensures Unicode box-drawing, circles, and icons render correctly.
-
-## Co-existence
-
-Episteme-ui is a "skin" layer that modifies default rendering, not an overlay. It coexists with `source-manager`:
-- No UI conflicts
-- Loads after source-manager
-- Overrides default message/tool rendering
-- Source-manager overlays remain unaffected
-
-## Status
-
-- [x] Phase 1: Theme tokens + auto-install
-- [x] Phase 2: Working indicator animation
-- [x] Phase 3: Thought block timeline
-- [x] Phase 4: Message role separation
-- [x] Phase 5.1: Custom input bar
-- [x] Phase 5.2: Footer status bar
-- [x] Phase 6: Tool microcards
-- [ ] Integration testing
-- [ ] Theme file refinement
+- **Extension API docs**: `context.md` (lines 1-200)
+- **Tool rendering docs**: `research-tool-rendering.md`
+- **Message rendering docs**: `research-message-rendering.md`
+- **pi-tui skill**: `.pi/skills/pi-tui-design/SKILL.md`
+- **Tool renderer example**: `node_modules/@earendil-works/pi-coding-agent/examples/extensions/built-in-tool-renderer.ts`

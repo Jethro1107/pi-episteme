@@ -3,11 +3,56 @@
 // ============================================================================
 
 import { readdir, stat, readFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
 import type { SourceDoc, SourceProvider, ImportContent, ObsidianNote } from './types.js';
 
+// ============================================================================
+// Environment Variable Loading
+// ============================================================================
+
+/**
+ * Load environment variables from a .env file and merge with process.env.
+ * Checks common locations: cwd, cwd/.env, and project root.
+ */
+function loadEnvFromFile(): void {
+  // Only load once
+  if ((globalThis as any).__envLoaded) return;
+  (globalThis as any).__envLoaded = true;
+
+  const candidates = [
+    join(process.cwd(), '.env'),
+    join(process.cwd(), '..', '.env'),
+    join(process.env.HOME || '', '.env'),
+  ];
+
+  for (const envPath of candidates) {
+    try {
+      if (existsSync(envPath)) {
+        const content = require('fs').readFileSync(envPath, 'utf-8');
+        for (const line of content.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith('#')) continue;
+          const match = trimmed.match(/^([^=]+)=(.*)$/);
+          if (match) {
+            const [, key, ...rest] = match;
+            const value = rest.join('=').trim();
+            // Only set if not already in process.env
+            if (!(key in process.env)) {
+              process.env[key] = value;
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore errors - file might not exist or be readable
+    }
+  }
+}
+
 export function getObsidianVaultFromEnv(): string | null {
+  // Load .env file first
+  loadEnvFromFile();
   return process.env.OBSIDIAN_VAULT || null;
 }
 
